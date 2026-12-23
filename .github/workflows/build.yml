@@ -1,0 +1,105 @@
+
+name: Build Rayan Linux USB Installer
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - installer.py
+      - .github/workflows/build.yml
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    name: Build Windows Installer
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Python 3.15
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.15'
+          architecture: x64
+
+      - name: Verify Python version
+        shell: pwsh
+        run: |
+          python --version
+          python -c "import sys; assert sys.version_info[:2] == (3, 15), sys.version"
+
+      - name: Install build dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install requests pyinstaller==6.22.3
+
+      - name: Download Flint 2.1.9
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path vendor | Out-Null
+
+          $url = "https://github.com/flintusb/Flint/releases/download/v2.1.9/flint.exe"
+          $output = "vendor/flint.exe"
+
+          Invoke-WebRequest `
+            -Uri $url `
+            -OutFile $output
+
+          if (!(Test-Path $output)) {
+            throw "Flint download failed."
+          }
+
+          if ((Get-Item $output).Length -lt 100000) {
+            throw "Downloaded Flint executable is unexpectedly small."
+          }
+
+          Get-Item $output | Format-List Name, Length
+
+      - name: Check installer source
+        shell: pwsh
+        run: |
+          if (!(Test-Path "installer.py")) {
+            throw "installer.py must be in the repository root."
+          }
+
+          python -m py_compile installer.py
+
+      - name: Build standalone EXE
+        shell: pwsh
+        run: |
+          python -m PyInstaller `
+            --clean `
+            --noconfirm `
+            --onefile `
+            --windowed `
+            --uac-admin `
+            --name RayanLinuxUSB `
+            --add-binary "vendor\flint.exe;vendor" `
+            installer.py
+
+      - name: Verify build output
+        shell: pwsh
+        run: |
+          $exe = "dist/RayanLinuxUSB.exe"
+
+          if (!(Test-Path $exe)) {
+            throw "PyInstaller did not produce RayanLinuxUSB.exe."
+          }
+
+          Get-Item $exe | Format-List Name, Length
+
+      - name: Upload Windows executable
+        uses: actions/upload-artifact@v6
+        with:
+          name: RayanLinuxUSB-Windows-x64
+          path: dist/RayanLinuxUSB.exe
+          if-no-files-found: error
+          retention-days: 30
